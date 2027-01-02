@@ -14,6 +14,7 @@ import org.springframework.data.repository.query.Param;
 public interface ItemResultRepository extends JpaRepository<ItemResult, UUID> {
 
     /** Page of a run's items in the order the client sent them. */
+    @Query("SELECT i FROM ItemResult i WHERE i.run = :run ORDER BY i.createdAt ASC, i.id ASC")
     Page<ItemResult> findByRunOrderByPositionAsc(ExperimentRun run, Pageable pageable);
 
     long countByRun(ExperimentRun run);
@@ -39,7 +40,7 @@ public interface ItemResultRepository extends JpaRepository<ItemResult, UUID> {
             LEFT JOIN FETCH i.evalResults
             LEFT JOIN FETCH i.datasetItem
             WHERE i.run = :run
-            ORDER BY i.position ASC
+            ORDER BY i.createdAt ASC, i.id ASC
             """)
     List<ItemResult> findByRunWithEvals(ExperimentRun run);
 
@@ -156,7 +157,7 @@ public interface ItemResultRepository extends JpaRepository<ItemResult, UUID> {
             SELECT DISTINCT i FROM ItemResult i
             LEFT JOIN FETCH i.evalResults
             WHERE i.run.id = :runId
-            ORDER BY i.position ASC
+            ORDER BY i.createdAt ASC, i.id ASC
             """)
     List<ItemResult> findByRunIdWithEvals(@Param("runId") UUID runId);
 
