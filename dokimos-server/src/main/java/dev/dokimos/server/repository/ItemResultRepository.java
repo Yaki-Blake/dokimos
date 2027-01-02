@@ -13,22 +13,33 @@ import org.springframework.data.repository.query.Param;
 
 public interface ItemResultRepository extends JpaRepository<ItemResult, UUID> {
 
-    Page<ItemResult> findByRunOrderByCreatedAtAsc(ExperimentRun run, Pageable pageable);
+    /** Page of a run's items in the order the client sent them. */
+    Page<ItemResult> findByRunOrderByPositionAsc(ExperimentRun run, Pageable pageable);
 
     long countByRun(ExperimentRun run);
 
     /**
+     * Returns the highest {@code position} among a run's items, which is where its last stored
+     * batch ended.
+     *
+     * @param run the run
+     * @return the highest position, or {@code null} when the run has no items yet
+     */
+    @Query("SELECT MAX(i.position) FROM ItemResult i WHERE i.run = :run")
+    Integer findMaxPositionByRun(ExperimentRun run);
+
+    /**
      * Loads all item results for a run with their eval results and dataset-item link fetch-joined in
      * one query, avoiding the N+1 the lazy {@code evalResults} collection would otherwise trigger when
-     * building a core {@code RunResult} for the gate comparison. Ordered by {@code createdAt} for a
-     * stable positional pairing fallback.
+     * building a core {@code RunResult} for the gate comparison. Ordered by {@code position}, the order
+     * the client sent the cases in, for a stable positional pairing fallback.
      */
     @Query("""
             SELECT DISTINCT i FROM ItemResult i
             LEFT JOIN FETCH i.evalResults
             LEFT JOIN FETCH i.datasetItem
             WHERE i.run = :run
-            ORDER BY i.createdAt ASC, i.id ASC
+            ORDER BY i.position ASC
             """)
     List<ItemResult> findByRunWithEvals(ExperimentRun run);
 
@@ -135,7 +146,8 @@ public interface ItemResultRepository extends JpaRepository<ItemResult, UUID> {
      * Loads all item results for a run with their eval results fetch-joined in one query. Annotations
      * are deliberately not fetch-joined here: each item has at most one annotation but many eval
      * results, so joining both would multiply rows in a Cartesian product. Callers that also need
-     * annotations batch-load them separately by item id.
+     * annotations batch-load them separately by item id. Ordered by {@code position}, the order the
+     * client sent the cases in.
      *
      * @param runId the run whose items to load
      * @return the run's item results, each with its eval results initialized
@@ -144,7 +156,7 @@ public interface ItemResultRepository extends JpaRepository<ItemResult, UUID> {
             SELECT DISTINCT i FROM ItemResult i
             LEFT JOIN FETCH i.evalResults
             WHERE i.run.id = :runId
-            ORDER BY i.createdAt ASC, i.id ASC
+            ORDER BY i.position ASC
             """)
     List<ItemResult> findByRunIdWithEvals(@Param("runId") UUID runId);
 

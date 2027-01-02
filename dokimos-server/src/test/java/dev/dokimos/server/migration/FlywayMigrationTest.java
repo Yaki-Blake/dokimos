@@ -937,6 +937,78 @@ class FlywayMigrationTest {
         }
     }
 
+    /**
+     * Verifies V16 adds the mandatory {@code item_results.position} and numbers the rows that exist
+     * when it runs in the order the server returned them so far, {@code created_at} then {@code id},
+     * from zero within each run. Migrates to V15, stores cases for two runs where three share one
+     * {@code created_at} and were stored in another order than their ids, applies V16, and reads the
+     * positions back.
+     */
+    @Test
+    void v16NumbersExistingItemsByCreatedAtThenId() throws Exception {
+        DataSource ds = dataSource();
+
+        Flyway.configure().dataSource(ds).target("15").load().migrate();
+
+        UUID projectId = UUID.randomUUID();
+        UUID experimentId = UUID.randomUUID();
+        UUID runId = UUID.randomUUID();
+        UUID otherRunId = UUID.randomUUID();
+        UUID firstByTimestamp = UUID.fromString("00000000-0000-0000-0000-000000000001");
+        UUID secondByTimestamp = UUID.fromString("00000000-0000-0000-0000-000000000002");
+        UUID thirdByTimestamp = UUID.fromString("00000000-0000-0000-0000-000000000003");
+        UUID later = UUID.fromString("00000000-0000-0000-0000-000000000004");
+        UUID otherRunFirst = UUID.fromString("00000000-0000-0000-0000-000000000005");
+        Instant firstUpload = Instant.parse("2026-01-01T00:00:00Z");
+        Instant secondUpload = firstUpload.plusSeconds(60);
+
+        try (Connection conn = ds.getConnection()) {
+            insertProject(conn, projectId, "v16-project");
+            insertExperiment(conn, experimentId, projectId, "v16-experiment");
+            insertRun(conn, runId, experimentId);
+            insertRun(conn, otherRunId, experimentId);
+
+            // Stored out of id order, so the numbering cannot be the storage order.
+            insertItemAt(conn, thirdByTimestamp, runId, firstUpload);
+            insertItemAt(conn, firstByTimestamp, runId, firstUpload);
+            insertItemAt(conn, secondByTimestamp, runId, firstUpload);
+            insertItemAt(conn, later, runId, secondUpload);
+            insertItemAt(conn, otherRunFirst, otherRunId, firstUpload);
+        }
+
+        Flyway.configure().dataSource(ds).target("16").load().migrate();
+
+        try (Connection conn = ds.getConnection()) {
+            try (PreparedStatement ps = conn.prepareStatement(
+                            "SELECT is_nullable FROM information_schema.columns WHERE table_name = 'item_results' AND column_name = 'position'");
+                    ResultSet rs = ps.executeQuery()) {
+                assertThat(rs.next())
+                        .as("column item_results.position should exist")
+                        .isTrue();
+                assertThat(rs.getString("is_nullable")).isEqualTo("NO");
+            }
+
+            // Same timestamp: numbered by id. Later timestamp: after them.
+            assertPosition(conn, firstByTimestamp, 0);
+            assertPosition(conn, secondByTimestamp, 1);
+            assertPosition(conn, thirdByTimestamp, 2);
+            assertPosition(conn, later, 3);
+
+            // The numbering starts again in every run.
+            assertPosition(conn, otherRunFirst, 0);
+        }
+    }
+
+    private void assertPosition(Connection conn, UUID itemId, int expected) throws Exception {
+        try (PreparedStatement ps = conn.prepareStatement("SELECT position FROM item_results WHERE id = ?")) {
+            ps.setObject(1, itemId);
+            try (ResultSet rs = ps.executeQuery()) {
+                assertThat(rs.next()).as("item %s should exist", itemId).isTrue();
+                assertThat(rs.getInt("position")).isEqualTo(expected);
+            }
+        }
+    }
+
     private void insertConnection(Connection conn, UUID id, String name) throws Exception {
         insertConnectionRaw(conn, id, name, "ENV_KEY", null);
     }
@@ -1045,6 +1117,22 @@ class FlywayMigrationTest {
             ps.setString(3, "{\"input\":\"q\"}");
             ps.setString(4, "{\"output\":\"a\"}");
             ps.setObject(5, Instant.now().atOffset(java.time.ZoneOffset.UTC));
+            ps.executeUpdate();
+        }
+    }
+
+    /**
+     * Stores an item with a chosen {@code created_at}, for migrations that run after V4 turned the JSON
+     * columns into {@code jsonb}, so the values are cast.
+     */
+    private void insertItemAt(Connection conn, UUID id, UUID runId, Instant createdAt) throws Exception {
+        try (PreparedStatement ps = conn.prepareStatement(
+                "INSERT INTO item_results (id, run_id, input, actual_output, created_at) VALUES (?, ?, ?::jsonb, ?::jsonb, ?)")) {
+            ps.setObject(1, id);
+            ps.setObject(2, runId);
+            ps.setString(3, "{\"input\":\"q\"}");
+            ps.setString(4, "{\"output\":\"a\"}");
+            ps.setObject(5, createdAt.atOffset(java.time.ZoneOffset.UTC));
             ps.executeUpdate();
         }
     }

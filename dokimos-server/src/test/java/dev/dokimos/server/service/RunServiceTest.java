@@ -585,6 +585,49 @@ class RunServiceTest {
         verify(ingestedBatchRepository, never()).save(any(IngestedBatch.class));
     }
 
+    @Test
+    void addItems_shouldNumberTheFirstBatchFromZero() {
+        UUID runId = UUID.randomUUID();
+        Project project = createProject("my-project");
+        Experiment experiment = createExperiment(project, "my-experiment");
+        ExperimentRun run = createRun(experiment, RunStatus.RUNNING);
+        setField(run, "id", runId);
+
+        when(runRepository.findByIdForUpdate(eq(runId), any())).thenReturn(Optional.of(run));
+        // The run has no items yet. Without the stub Mockito would answer 0 for an Integer.
+        when(itemResultRepository.findMaxPositionByRun(run)).thenReturn(null);
+
+        runService.addItems(
+                runId, threeItemRequest("a"), "batch-1", dev.dokimos.server.tenant.TenantScope.unrestricted());
+
+        assertThat(captureSavedItems()).extracting(ItemResult::getPosition).containsExactly(0, 1, 2);
+    }
+
+    @Test
+    void addItems_shouldNumberItemsAfterTheLastStoredBatch() {
+        UUID runId = UUID.randomUUID();
+        Project project = createProject("my-project");
+        Experiment experiment = createExperiment(project, "my-experiment");
+        ExperimentRun run = createRun(experiment, RunStatus.RUNNING);
+        setField(run, "id", runId);
+
+        when(runRepository.findByIdForUpdate(eq(runId), any())).thenReturn(Optional.of(run));
+        // The earlier batches stored five items, at positions 0 to 4.
+        when(itemResultRepository.findMaxPositionByRun(run)).thenReturn(4);
+
+        runService.addItems(
+                runId, threeItemRequest("b"), "batch-2", dev.dokimos.server.tenant.TenantScope.unrestricted());
+
+        assertThat(captureSavedItems()).extracting(ItemResult::getPosition).containsExactly(5, 6, 7);
+    }
+
+    private AddItemsRequest threeItemRequest(String prefix) {
+        return new AddItemsRequest(List.of("0", "1", "2").stream()
+                .map(n -> new AddItemsRequest.ItemData(
+                        Map.of("input", prefix + n), Map.of("output", "a"), Map.of("output", "a"), List.of(), true))
+                .toList());
+    }
+
     private AddItemsRequest singleItemRequest() {
         return new AddItemsRequest(List.of(new AddItemsRequest.ItemData(
                 Map.of("input", "q"),
@@ -641,7 +684,7 @@ class RunServiceTest {
         Page<ItemResult> emptyPage = new PageImpl<>(List.of());
 
         when(runRepository.findById(eq(runId), any())).thenReturn(Optional.of(run));
-        when(itemResultRepository.findByRunOrderByCreatedAtAsc(run, pageable)).thenReturn(emptyPage);
+        when(itemResultRepository.findByRunOrderByPositionAsc(run, pageable)).thenReturn(emptyPage);
 
         RunDetails result =
                 runService.getRunDetails(runId, pageable, dev.dokimos.server.tenant.TenantScope.unrestricted());
@@ -664,7 +707,7 @@ class RunServiceTest {
 
         Pageable pageable = PageRequest.of(0, 50);
         when(runRepository.findById(eq(runId), any())).thenReturn(Optional.of(run));
-        when(itemResultRepository.findByRunOrderByCreatedAtAsc(run, pageable)).thenReturn(new PageImpl<>(List.of()));
+        when(itemResultRepository.findByRunOrderByPositionAsc(run, pageable)).thenReturn(new PageImpl<>(List.of()));
         when(itemResultRepository.countByRun(run)).thenReturn(3L);
         when(itemResultRepository.countItemsWithAllEvalsPassed(run)).thenReturn(2L);
         when(itemResultRepository.sumTokensInByRun(run)).thenReturn(300L);
@@ -693,7 +736,7 @@ class RunServiceTest {
 
         Pageable pageable = PageRequest.of(0, 50);
         when(runRepository.findById(eq(runId), any())).thenReturn(Optional.of(run));
-        when(itemResultRepository.findByRunOrderByCreatedAtAsc(run, pageable)).thenReturn(new PageImpl<>(List.of()));
+        when(itemResultRepository.findByRunOrderByPositionAsc(run, pageable)).thenReturn(new PageImpl<>(List.of()));
         when(itemResultRepository.countByRun(run)).thenReturn(5L);
         when(itemResultRepository.countItemsWithAllEvalsPassed(run)).thenReturn(4L);
         when(itemResultRepository.sumCostByRun(run)).thenReturn(0.003);
@@ -721,7 +764,7 @@ class RunServiceTest {
 
         Pageable pageable = PageRequest.of(0, 50);
         when(runRepository.findById(eq(runId), any())).thenReturn(Optional.of(run));
-        when(itemResultRepository.findByRunOrderByCreatedAtAsc(run, pageable)).thenReturn(new PageImpl<>(List.of()));
+        when(itemResultRepository.findByRunOrderByPositionAsc(run, pageable)).thenReturn(new PageImpl<>(List.of()));
         when(itemResultRepository.countByRun(run)).thenReturn(3L);
         when(itemResultRepository.countItemsWithAllEvalsPassed(run)).thenReturn(3L);
         when(itemResultRepository.countPricedItemsByRun(run)).thenReturn(3L);
@@ -747,7 +790,7 @@ class RunServiceTest {
 
         Pageable pageable = PageRequest.of(0, 50);
         when(runRepository.findById(eq(runId), any())).thenReturn(Optional.of(run));
-        when(itemResultRepository.findByRunOrderByCreatedAtAsc(run, pageable)).thenReturn(new PageImpl<>(List.of()));
+        when(itemResultRepository.findByRunOrderByPositionAsc(run, pageable)).thenReturn(new PageImpl<>(List.of()));
         // Terminal run: totals come from materialized columns, coverage counts from a live COUNT.
         when(itemResultRepository.countPricedItemsByRun(run)).thenReturn(6L);
         when(itemResultRepository.countTokenizedItemsByRun(run)).thenReturn(10L);

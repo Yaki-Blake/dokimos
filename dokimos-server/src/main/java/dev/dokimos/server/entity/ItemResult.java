@@ -73,6 +73,13 @@ public class ItemResult {
     @Column(nullable = false)
     private Instant createdAt;
 
+    /**
+     * The case's zero-based position in its run, in the order the client sent it. The cases of one
+     * upload share a {@code createdAt}, so this is the only stable order within a run.
+     */
+    @Column(name = "position", nullable = false)
+    private int position;
+
     @OneToMany(mappedBy = "itemResult", cascade = CascadeType.ALL, orphanRemoval = true)
     private List<EvalResult> evalResults = new ArrayList<>();
 
@@ -166,6 +173,14 @@ public class ItemResult {
 
     public Instant getCreatedAt() {
         return createdAt;
+    }
+
+    public int getPosition() {
+        return position;
+    }
+
+    public void setPosition(int position) {
+        this.position = position;
     }
 
     public List<EvalResult> getEvalResults() {

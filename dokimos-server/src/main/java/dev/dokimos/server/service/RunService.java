@@ -114,9 +114,10 @@ public class RunService {
     /**
      * Adds item results to a run; only allowed while the run is RUNNING. A pessimistic lock on the
      * run row serializes ingestion against {@link #updateRun} so materialized counts stay consistent.
-     * When {@code idempotencyKey} is non-null, a previously committed batch with the same
-     * {@code (runId, idempotencyKey)} returns a no-op; the composite PK on {@code ingested_batches}
-     * is the backstop.
+     * Each item's position continues where the run's last stored batch ended, so the run keeps the
+     * order the client sent its cases in. When {@code idempotencyKey} is non-null, a previously
+     * committed batch with the same {@code (runId, idempotencyKey)} returns a no-op; the composite PK
+     * on {@code ingested_batches} is the backstop.
      *
      * @throws IllegalStateException if the run is not RUNNING
      */
@@ -131,6 +132,11 @@ public class RunService {
             return;
         }
 
+        // The run row is locked, so batches are stored one at a time and the last position cannot move
+        // under this one.
+        Integer lastPosition = itemResultRepository.findMaxPositionByRun(run);
+        int nextPosition = lastPosition == null ? 0 : lastPosition + 1;
+
         // A stale id (version deleted between resolve and report) or a foreign-tenant id is simply absent
         // from the map: the FK is SET NULL, so an unlinked result is a valid point-in-time record and the
         // batch is not failed, and a caller cannot link to a dataset item it cannot see.
@@ -141,6 +147,7 @@ public class RunService {
             ItemResult item = new ItemResult(
                     run, itemData.inputs(), itemData.expectedOutputs(), itemData.actualOutputs(), itemData.metadata());
             item.setTenantId(run.getTenantId());
+            item.setPosition(nextPosition++);
 
             item.setTokensIn(itemData.tokensIn());
             item.setTokensOut(itemData.tokensOut());
@@ -286,7 +293,7 @@ public class RunService {
         RunMetrics metrics = computeMetrics(run);
         CoverageCounts coverage = computeCoverage(run);
 
-        Page<ItemResult> itemPage = itemResultRepository.findByRunOrderByCreatedAtAsc(run, pageable);
+        Page<ItemResult> itemPage = itemResultRepository.findByRunOrderByPositionAsc(run, pageable);
         Map<UUID, AnnotationView> annotationsByItemId = loadAnnotations(itemPage.getContent());
         Page<RunDetails.ItemSummary> itemSummaries =
                 itemPage.map(item -> toItemSummary(item, annotationsByItemId.get(item.getId())));
